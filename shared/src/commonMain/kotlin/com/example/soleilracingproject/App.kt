@@ -14,4 +14,6 @@ fun App() {
     LaunchedEffect(Unit) {
         trackRepository.seedInitialTracksIfNeeded()
     }
+    
+    com.example.soleilracingproject.features.navhost.AppNavigationBar()
 }

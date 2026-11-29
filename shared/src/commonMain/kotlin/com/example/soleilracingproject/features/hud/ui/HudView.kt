@@ -54,42 +54,44 @@ fun HudView(
     // Which widget is being replaced right now (null = the list is closed)
     var replacingWidgetId by remember { mutableStateOf<String?>(null) }
 
-    // Focus mode (full screen): only while recording and moving, and never while editing.
-    val isFocusMode = settings.focusModeEnabled && isRecording && !isEditMode && (telemetry?.speed ?: 0f) > 10f
+    // Focus mode (full screen): only while recording, and never while editing.
+    // It will activate immediately upon pressing start if enabled in settings.
+    val isFocusMode = settings.focusModeEnabled && isRecording && !isEditMode
     LaunchedEffect(isFocusMode) {
         onFocusModeChange(isFocusMode)
     }
 
     // Top bar: Dropdown Menu with "Edit Layout" and "Custom Tracks"
     var showMenu by remember { mutableStateOf(false) }
-    LaunchedEffect(isEditMode, showMenu) {
-        onUpdateTopBarActions {
-            Box {
-                IconButton(onClick = { showMenu = true }) {
-                    Icon(
-                        imageVector = Icons.Default.MoreVert,
-                        contentDescription = "Options"
-                    )
-                }
-                DropdownMenu(
-                    expanded = showMenu,
-                    onDismissRequest = { showMenu = false }
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(if (isEditMode) "Done Editing" else "Edit Layout") },
-                        onClick = {
-                            viewModel.toggleEditMode()
-                            showMenu = false
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Custom Tracks") },
-                        onClick = {
-                            showMenu = false
-                            onNavigateToCustomTracks()
-                        }
-                    )
-                }
+    
+    // We run onUpdateTopBarActions unconditionally in composition 
+    // so it always provides the latest state to the parent AppNavigationBar
+    onUpdateTopBarActions {
+        Box {
+            IconButton(onClick = { showMenu = true }) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = "Options"
+                )
+            }
+            DropdownMenu(
+                expanded = showMenu,
+                onDismissRequest = { showMenu = false }
+            ) {
+                DropdownMenuItem(
+                    text = { Text(if (isEditMode) "Done Editing" else "Edit Layout") },
+                    onClick = {
+                        viewModel.toggleEditMode()
+                        showMenu = false
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Custom Tracks") },
+                    onClick = {
+                        showMenu = false
+                        onNavigateToCustomTracks()
+                    }
+                )
             }
         }
     }

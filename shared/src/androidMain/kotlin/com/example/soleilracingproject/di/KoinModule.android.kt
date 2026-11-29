@@ -12,7 +12,7 @@ import org.koin.dsl.module
 
 val appModule = module {
 
-    single<UdpSocketListener> { AndroidUdpSocketListener() }
+    single<UdpSocketListener> { AndroidUdpSocketListener(get<Context>()) }
     single<(ByteArray) -> TelemetryPoint?> { AndroidUdpParser::parseUdpData }
 
     single {
