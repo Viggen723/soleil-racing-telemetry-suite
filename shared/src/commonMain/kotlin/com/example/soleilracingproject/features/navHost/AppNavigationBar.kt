@@ -60,7 +60,7 @@ fun AppNavigationBar(
     val uid by loginViewModel.authenticatedUserId.collectAsStateWithLifecycle()
 
     AccountNavigation(uid, signedOut = {
-        Scaffold(modifier = modifier, topBar = { SoleilTopBar() }) { padding ->
+        Scaffold(modifier = modifier) { padding ->
             Box(Modifier.padding(padding)) { LoginpageView(loginViewModel) }
         }
     }) {
@@ -94,12 +94,13 @@ private fun AuthenticatedNavigationBar(
     var isFocusMode by remember { mutableStateOf(isFocusModeParam) }
     var recordingSeconds by remember { mutableStateOf(0L) }
     var topBarActions by remember { mutableStateOf<(@Composable RowScope.() -> Unit)?>(null) }
+    val isLoginScreen = currentDestination?.hasRoute(com.example.soleilracingproject.features.navHost.Route.Login::class) == true
 
     Scaffold(
         modifier = modifier,
         topBar = {
             AnimatedVisibility(
-                visible = !isFocusMode,
+                visible = !isFocusMode && !isLoginScreen,
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically()
             ) {

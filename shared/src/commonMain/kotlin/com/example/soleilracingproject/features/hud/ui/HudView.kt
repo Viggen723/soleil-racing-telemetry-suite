@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -67,31 +68,37 @@ fun HudView(
     // We run onUpdateTopBarActions unconditionally in composition 
     // so it always provides the latest state to the parent AppNavigationBar
     onUpdateTopBarActions {
-        Box {
-            IconButton(onClick = { showMenu = true }) {
-                Icon(
-                    imageVector = Icons.Default.MoreVert,
-                    contentDescription = "Options"
-                )
+        if (isEditMode) {
+            TextButton(onClick = viewModel::toggleEditMode) {
+                Text("Done Editing", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
             }
-            DropdownMenu(
-                expanded = showMenu,
-                onDismissRequest = { showMenu = false }
-            ) {
-                DropdownMenuItem(
-                    text = { Text(if (isEditMode) "Done Editing" else "Edit Layout") },
-                    onClick = {
-                        viewModel.toggleEditMode()
-                        showMenu = false
-                    }
-                )
-                DropdownMenuItem(
-                    text = { Text("Custom Tracks") },
-                    onClick = {
-                        showMenu = false
-                        onNavigateToCustomTracks()
-                    }
-                )
+        } else {
+            Box {
+                IconButton(onClick = { showMenu = true }) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Options"
+                    )
+                }
+                DropdownMenu(
+                    expanded = showMenu,
+                    onDismissRequest = { showMenu = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Edit Layout") },
+                        onClick = {
+                            viewModel.toggleEditMode()
+                            showMenu = false
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Custom Tracks") },
+                        onClick = {
+                            showMenu = false
+                            onNavigateToCustomTracks()
+                        }
+                    )
+                }
             }
         }
     }

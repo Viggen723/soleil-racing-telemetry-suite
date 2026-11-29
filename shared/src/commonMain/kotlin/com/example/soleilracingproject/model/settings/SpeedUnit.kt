@@ -4,7 +4,7 @@ import com.example.soleilracingproject.util.tools.ConversionTools
 
 enum class SpeedUnit(val label: String) {
     MPH("MPH"),
-    KPH("KM/H");
+    KPH("KMH");
 
     fun fromMph(value: Float): Float = when (this) {
         MPH -> value

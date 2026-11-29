@@ -40,9 +40,9 @@ class SpeedUnitTest {
     }
 
     @Test fun analysisFormatsCanonicalSpeedsAndDifferences() {
-        assertEquals("96.6 KM/H", TelemetryMetric.SPEED.formatValue(60f, speedUnit = SpeedUnit.KPH))
+        assertEquals("96.6 KMH", TelemetryMetric.SPEED.formatValue(60f, speedUnit = SpeedUnit.KPH))
         assertEquals("97", TelemetryMetric.SPEED.formatAxisLabel(60f, SpeedUnit.KPH))
-        assertEquals("16.1 KM/H", TelemetryMetric.SPEED.formatValue(10f, speedUnit = SpeedUnit.KPH))
-        assertEquals("Speed (KM/H)", TelemetryMetric.SPEED.displayTitle(SpeedUnit.KPH))
+        assertEquals("16.1 KMH", TelemetryMetric.SPEED.formatValue(10f, speedUnit = SpeedUnit.KPH))
+        assertEquals("Speed (KMH)", TelemetryMetric.SPEED.displayTitle(SpeedUnit.KPH))
     }
 }
