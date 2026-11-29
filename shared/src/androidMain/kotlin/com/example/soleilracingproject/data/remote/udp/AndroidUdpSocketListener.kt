@@ -1,5 +1,7 @@
 package com.example.soleilracingproject.data.remote.udp
 
+import android.content.Context
+import android.net.wifi.WifiManager
 import com.example.soleilracingproject.data.remote.udp.UdpSocketListener
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -11,10 +13,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.InetAddress
 import java.net.SocketException
 import java.net.SocketTimeoutException
+import java.net.InetSocketAddress
 
-class AndroidUdpSocketListener : UdpSocketListener {
+class AndroidUdpSocketListener(private val context: Context) : UdpSocketListener {
 
     private val _packetFlow = MutableSharedFlow<ByteArray>(
         extraBufferCapacity = 64 // Buffer incoming high-frequency telemetry packets
@@ -22,6 +26,7 @@ class AndroidUdpSocketListener : UdpSocketListener {
 
     private var socket: DatagramSocket? = null
     private var listener: Job? = null // Job is for managing the coroutine
+    private var multicastLock: WifiManager.MulticastLock? = null
     private val scope = CoroutineScope(Dispatchers.IO)
 
     override suspend fun beginListening(port: Int) = withContext(Dispatchers.IO) {
@@ -29,8 +34,14 @@ class AndroidUdpSocketListener : UdpSocketListener {
         stopListening()
 
         try {
-            socket = DatagramSocket(port).apply {
+            val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            multicastLock = wifiManager.createMulticastLock("SoleilRacingUDP")
+            multicastLock?.setReferenceCounted(false)
+            multicastLock?.acquire()
+
+            socket = DatagramSocket(null).apply {
                 reuseAddress = true
+                bind(InetSocketAddress(port))
                 soTimeout = 1000 // 1 second timeout so the loop can check cancellation
             }
 
@@ -44,12 +55,20 @@ class AndroidUdpSocketListener : UdpSocketListener {
 
                         // Extract exact payload bytes and emit to flow
                         val payload = packet.data.copyOfRange(0, packet.length)
-                        _packetFlow.emit(payload)
+                        _packetFlow.tryEmit(payload) // Using tryEmit to prevent Coroutine suspension backpressure
+
+                        /***************************************************
+                        // Echoing the packet (length is first 4 bytes just
+                        for the time)to test for latency
+                        ****************************************************/
+
+                        val echoPacket = DatagramPacket(packet.data, 4, InetAddress.getByName("192.168.4.1"), 4120)
+                        socket?.send(echoPacket)
 
                     } catch (_: SocketTimeoutException) {
                         // Expected timeout to check if socket was closed or job cancelled
                     } catch (e: SocketException) {
-                        // Socket was closed explicitly by stopListening()
+                        // Socket was closed  by stopListening()
                         break
                     } catch (e: Exception) {
                         e.printStackTrace()
@@ -66,6 +85,10 @@ class AndroidUdpSocketListener : UdpSocketListener {
         listener = null
         socket?.close()
         socket = null
+        if (multicastLock?.isHeld == true) {
+            multicastLock?.release()
+        }
+        multicastLock = null
     }
 
     override fun observePackets(): Flow<ByteArray> = _packetFlow.asSharedFlow()
