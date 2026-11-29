@@ -4,6 +4,7 @@ import com.example.soleilracingproject.model.analysis.Lap
 import com.example.soleilracingproject.model.analysis.Session
 import com.example.soleilracingproject.model.telemetry.TelemetryPoint
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 internal object SessionBackupFormat {

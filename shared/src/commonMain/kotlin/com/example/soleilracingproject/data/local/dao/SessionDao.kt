@@ -54,7 +54,7 @@ interface SessionDao {
     @Transaction
     @Query("""
         SELECT * FROM sessions
-        WHERE :prefix IS NULL OR substr(remoteStorageUrl, 1, length(:prefix)) = :prefix
+        WHERE :prefix IS NULL OR remoteStorageUrl IS NULL OR substr(remoteStorageUrl, 1, length(:prefix)) = :prefix
         ORDER BY dateEpoch DESC
     """)
     fun getAllSessionsWithLaps(prefix: String? = null): Flow<List<SessionWithLaps>>

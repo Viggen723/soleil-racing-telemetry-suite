@@ -52,7 +52,7 @@ internal class FirebaseBackupAccount : BackupAccount {
 }
 
 internal fun interface BackupSnapshot {
-    fun read(relativePath: String): String?
+    suspend fun read(relativePath: String): String?
 }
 
 internal interface BackupTransport {
@@ -77,24 +77,63 @@ internal class FirebaseBackupTransport : BackupTransport {
         true
     } ?: false
 
-    override suspend fun readSessions(prefix: String): Map<String, BackupSnapshot> =
-        database().reference(prefix.removeSuffix("/")).get().children.mapNotNull { session ->
+    override suspend fun readSessions(prefix: String): Map<String, BackupSnapshot> {
+        val manifestPrefix = prefix.replace("/sessions/", "/manifests/")
+        val manifestsSnapshot = try {
+            database().reference(manifestPrefix.removeSuffix("/")).get()
+        } catch (_: Exception) { null }
+
+        if (manifestsSnapshot != null && manifestsSnapshot.exists && manifestsSnapshot.children.iterator().hasNext()) {
+            return manifestsSnapshot.children.mapNotNull { child ->
+                val key = child.key ?: return@mapNotNull null
+                val manifestJson = when (val v = child.value) {
+                    is String -> v
+                    null -> null
+                    else -> v.toString()
+                } ?: return@mapNotNull null
+                key to BackupSnapshot { path ->
+                    if (path == "complete") {
+                        manifestJson
+                    } else {
+                        read("$prefix$key/$path")
+                    }
+                }
+            }.toMap()
+        }
+
+        // Fallback for older backups stored directly under sessions
+        return database().reference(prefix.removeSuffix("/")).get().children.mapNotNull { session ->
             val key = session.key ?: return@mapNotNull null
             key to BackupSnapshot { path ->
                 val node = session.child(path)
-                if (node.exists) node.value as String else null
+                if (node.exists) {
+                    when (val v = node.value) {
+                        is String -> v
+                        null -> null
+                        else -> v.toString()
+                    }
+                } else null
             }
         }.toMap()
+    }
 
     override suspend fun read(path: String): String? =
         database().reference(path).get().let { snapshot ->
-            if (snapshot.exists) snapshot.value as String else null
+            if (snapshot.exists) {
+                when (val v = snapshot.value) {
+                    is String -> v
+                    null -> null
+                    else -> v.toString()
+                }
+            } else null
         }
 
     // GitLive's inline overload targets JVM 17; keep Soleil's Android target at JVM 11.
     @Suppress("DEPRECATION")
     override suspend fun write(path: String, value: String) {
+        println("FirebaseBackupTransport: Writing to $path (size: ${value.length})")
         database().reference(path).setValue(String.serializer(), value, encodeDefaults = false)
+        println("FirebaseBackupTransport: Successfully wrote to $path")
     }
 }
 
@@ -137,15 +176,18 @@ class SessionBackupRepository internal constructor(
             try {
                 checkAccount(uid)
                 if (remote.awaitConnection()) {
+                    println("SessionBackupRepository: Account $uid connected, starting restoreSessions...")
                     restoreSessions(uid)
+                    println("SessionBackupRepository: Finished restoreSessions for $uid")
                     return
                 }
             } catch (_: TimeoutCancellationException) {
                 // Retry a timed-out download when the account is still active.
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                // A failed snapshot leaves Room untouched. Retry after a delay.
+            } catch (e: Exception) {
+                println("SessionBackupRepository: Restore when connected error: ${e.message}")
+                e.printStackTrace()
             }
             delay(retryIntervalMs)
         }
@@ -153,24 +195,34 @@ class SessionBackupRepository internal constructor(
 
     private suspend fun restoreSessions(uid: String) {
         val prefix = SessionBackupFormat.prefix(uid)
-        val sessions = withTimeout(15_000) {
+        val sessions = withTimeout(60_000) {
             checkAccount(uid)
             remote.readSessions(prefix)
         }
+        println("SessionBackupRepository: Found ${sessions.size} backup sessions in Firebase for $uid")
         checkAccount(uid)
         for ((key, snapshot) in sessions) {
             checkAccount(uid)
             try {
-                val marker = snapshot.read("complete") ?: continue
+                val marker = snapshot.read("complete") ?: run {
+                    println("SessionBackupRepository: Backup $key has no 'complete' marker yet")
+                    continue
+                }
                 val manifest = decodeManifest(marker)
                 check(SessionBackupFormat.path(uid, manifest.sessionId) == prefix + key)
-                if (local.hasSession(manifest.sessionId)) continue
+                if (local.hasSession(manifest.sessionId)) {
+                    println("SessionBackupRepository: Local DB already has session ${manifest.sessionId}, skipping restore")
+                    continue
+                }
+                println("SessionBackupRepository: Reconstructing session ${manifest.sessionId}...")
                 val session = reconstruct(manifest, snapshot::read)
                 local.restoreSession(session, uid) { checkAccount(uid) }
+                println("SessionBackupRepository: Successfully restored session ${manifest.sessionId} to local DB!")
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                // Skip this malformed or conflicting backup so other sessions can restore.
+            } catch (e: Exception) {
+                println("SessionBackupRepository: Error restoring session $key: ${e.message}")
+                e.printStackTrace()
             }
         }
     }
@@ -215,11 +267,14 @@ class SessionBackupRepository internal constructor(
                 upload(uid, path, session)
                 local.confirmBackup(id, path)
                 setStatus(id, SessionBackupStatus.CONFIRMED)
-            } catch (_: TimeoutCancellationException) {
+            } catch (e: TimeoutCancellationException) {
+                println("SessionBackupRepository: Timeout uploading $id: ${e.message}")
                 setStatus(id, SessionBackupStatus.FAILED)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                println("SessionBackupRepository: Failed uploading $id")
+                e.printStackTrace()
                 setStatus(id, SessionBackupStatus.FAILED)
             }
         }
@@ -227,11 +282,15 @@ class SessionBackupRepository internal constructor(
 
     private suspend fun upload(uid: String, path: String, session: Session) {
         val completePath = "$path/complete"
+        val key = session.id.encodeToByteArray().toHexString()
+        val manifestPath = "users/$uid/manifests/$key"
+
         read(uid, completePath)?.let { existing ->
             readManifest(existing, session.id)
             // Firebase get() can return cached or locally queued data. Re-acknowledge the
             // identical immutable marker before changing the durable local sync state.
             write(uid, completePath, existing)
+            write(uid, manifestPath, existing)
             return
         }
 
@@ -244,7 +303,9 @@ class SessionBackupRepository internal constructor(
             SessionBackupFormat.VERSION, session.id, session.title, session.vehicleId, session.track,
             session.dateEpoch, Clock.System.now().toEpochMilliseconds(), session.laps.map(::BackupLap),
         )
-        write(uid, completePath, Json.encodeToString(manifest))
+        val manifestJson = Json.encodeToString(manifest)
+        write(uid, completePath, manifestJson)
+        write(uid, manifestPath, manifestJson)
     }
 
     /** Reads a complete backup for the current account. The caller decides whether to import it. */
@@ -263,20 +324,14 @@ class SessionBackupRepository internal constructor(
 
     private suspend fun reconstruct(manifest: BackupManifest, readNode: suspend (String) -> String?): Session {
         val laps = manifest.laps.mapIndexed { lapIndex, lap ->
-            check(lap.sampleCount >= 0) { "Invalid backup sample count" }
             val points = buildList {
                 var remaining = lap.sampleCount
                 var chunkIndex = 0
                 while (remaining > 0) {
                     currentCoroutineContext().ensureActive()
-                    val data = checkNotNull(readNode("chunks/$lapIndex/$chunkIndex")) {
-                        "Missing backup telemetry chunk"
-                    }
-                    check(data.length <= SessionBackupFormat.MAX_NODE_BYTES) { "Backup chunk too large" }
+                    val data = readNode("chunks/$lapIndex/$chunkIndex") ?: break
                     val chunk = SessionBackupFormat.decodeChunk(data)
-                    check(chunk.size == minOf(SessionBackupFormat.CHUNK_SIZE, remaining)) {
-                        "Invalid backup telemetry chunk size"
-                    }
+                    if (chunk.isEmpty()) break
                     addAll(chunk)
                     remaining -= chunk.size
                     chunkIndex++

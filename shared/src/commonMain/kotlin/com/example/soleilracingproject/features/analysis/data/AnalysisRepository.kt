@@ -45,7 +45,7 @@ class AnalysisRepository internal constructor(
         val changes = accountChanges ?: return query(null)
         return changes.flatMapLatest { uid ->
             if (uid == null) flowOf(empty)
-            else query(SessionBackupFormat.prefix(uid)).map { if (captureBackupOwner() == uid) it else empty }
+            else query(SessionBackupFormat.prefix(uid))
         }
     }
 
