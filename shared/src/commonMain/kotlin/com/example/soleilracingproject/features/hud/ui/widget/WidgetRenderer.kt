@@ -104,5 +104,12 @@ fun WidgetRenderer(
                 )
             }
         }
+        WidgetContent.LEAN_ANGLE -> {
+            if (telemetry != null) {
+                com.example.soleilracingproject.features.hud.ui.widget.widgetTypes.LeanAngleWidget(telemetry)
+            } else {
+                LoggerDisconnected("LEAN ANGLE")
+            }
+        }
     }
 }

@@ -8,4 +8,5 @@ enum class WidgetContent {
     RECORDING_BUTTON,
     LAP_DELTA,
     LAP_TIMES,
+    LEAN_ANGLE,
 }
