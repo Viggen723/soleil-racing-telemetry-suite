@@ -2,4 +2,5 @@ target 'iosApp' do
   use_frameworks!
   pod 'FirebaseCore'
   pod 'FirebaseAuth'
+  pod 'FirebaseDatabase'
 end

@@ -1,7 +1,7 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
-   // kotlin("native.cocoapods") // TEMPORARILY off (needs Xcode)
+    kotlin("native.cocoapods")
     
     alias(libs.plugins.kotlinMultiplatform)
     alias(libs.plugins.androidMultiplatformLibrary)
@@ -29,7 +29,6 @@ kotlin {
     
     jvm()
 
-/* TEMPORARILY off (needs Xcode).
     cocoapods {
         summary = "Shared KMP Code"
         homepage = "https://github.com"
@@ -39,8 +38,8 @@ kotlin {
         version = "1.0.0"
         ios.deploymentTarget = "15.0"
         pod("FirebaseAuth")
+        pod("FirebaseDatabase")
     }
-     */
 
     android {
        namespace = "com.example.soleilracingproject.shared"
