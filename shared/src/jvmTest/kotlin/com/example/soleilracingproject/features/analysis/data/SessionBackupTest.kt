@@ -8,6 +8,7 @@ import com.example.soleilracingproject.data.local.getRoomDatabase
 import com.example.soleilracingproject.data.remote.udp.UdpTelemetryFixtures
 import com.example.soleilracingproject.data.remote.udp.UdpTelemetryParser
 import com.example.soleilracingproject.features.analysis.data.backup.BackupAccount
+import com.example.soleilracingproject.features.analysis.data.backup.BackupSnapshot
 import com.example.soleilracingproject.features.analysis.data.backup.BackupTransport
 import com.example.soleilracingproject.features.analysis.data.backup.SessionBackupFormat
 import com.example.soleilracingproject.features.analysis.data.backup.SessionBackupRepository
@@ -22,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -223,6 +225,97 @@ class SessionBackupTest {
     }
 
     @Test
+    fun restoresCompletedSessionsOnAnotherDatabaseAndKeepsExistingCopies() = runBlocking {
+        val source = Fixture()
+        val target = Fixture(source.account, source.remote, scoped = true)
+        try {
+            source.start()
+            withTimeout(10_000) { source.remote.scans.first { it == 1 } }
+            val originals = listOf(sampleSession(), sampleSession("second"))
+            originals.forEach { source.local.addSession(it) }
+            originals.forEach { source.waitForConfirmation(it.id) }
+            val prefix = SessionBackupFormat.prefix("alice")
+            source.remote.nodes[prefix + "incomplete/chunks/0/0"] = "[]"
+            val corrupt = sampleSession("corrupt")
+            source.local.addSession(corrupt)
+            source.waitForConfirmation(corrupt.id)
+            val corruptPath = SessionBackupFormat.path("alice", corrupt.id)
+            source.remote.nodes.remove("$corruptPath/chunks/0/1")
+            val writes = source.remote.writes.get()
+            assertTrue(target.local.getAllSessions().first().isEmpty())
+
+            val worker = target.start()
+            originals.forEach { target.waitForConfirmation(it.id) }
+            val restored = target.local.getAllSessions().first().associateBy { it.id }
+            assertEquals(2, restored.size)
+            originals.forEach { original ->
+                assertEquals(original.copy(
+                    isSynced = true, remoteStorageUrl = SessionBackupFormat.path("alice", original.id),
+                ), restored[original.id])
+                val lap = original.laps.first()
+                assertEquals(lap, target.local.getLapWithTelemetry(lap.id).first())
+            }
+            target.local.updateSession(originals.first().copy(title = "Local title"))
+            worker.close().join()
+            target.start()
+            withTimeout(10_000) { source.remote.scans.first { it >= 3 } }
+            val repeated = target.local.getAllSessions().first()
+            assertEquals(2, repeated.size)
+            assertEquals("Local title", repeated.single { it.id == originals.first().id }.title)
+            assertEquals(writes, source.remote.writes.get())
+        } finally {
+            target.close()
+            source.close()
+        }
+    }
+
+    @Test
+    fun failedDownloadRetriesAndAccountSwitchHidesOtherAccountsSessions() = runBlocking {
+        val source = Fixture()
+        val target = Fixture(source.account, source.remote, scoped = true)
+        try {
+            val alice = sampleSession("alice-session")
+            val bob = sampleSession("bob-local")
+            val sourceWorker = source.start()
+            source.local.addSession(alice)
+            source.waitForConfirmation(alice.id)
+            sourceWorker.close().join()
+
+            source.account.uid.value = "bob"
+            target.local.addSession(bob)
+            val scansBeforeBob = source.remote.scans.value
+            val failed = CompletableDeferred<Unit>()
+            source.remote.beforeScan = {
+                failed.complete(Unit)
+                error("Download interrupted")
+            }
+            target.start()
+            withTimeout(10_000) { failed.await() }
+            assertEquals(listOf(bob.id), target.local.getAllSessions().first().map { it.id })
+            assertNull(target.local.getLapWithTelemetry(alice.laps.first().id).first())
+
+            source.remote.beforeScan = {}
+            withTimeout(10_000) { source.remote.scans.first { it > scansBeforeBob } }
+            assertFalse(target.local.hasSession(alice.id))
+            assertEquals(listOf(bob.id), target.local.getAllSessions().first().map { it.id })
+            source.account.uid.value = "alice"
+            target.waitForConfirmation(alice.id)
+            assertEquals(listOf(alice.id), target.local.getAllSessions().first().map { it.id })
+            assertNull(target.local.getLapWithTelemetry(bob.laps.first().id).first())
+
+            source.account.uid.value = "bob"
+            target.local.deleteSession(alice)
+            assertEquals(listOf(bob.id), target.local.getAllSessions().first().map { it.id })
+            assertNull(target.local.getLapWithTelemetry(alice.laps.first().id).first())
+            source.account.uid.value = "alice"
+            assertEquals(listOf(alice.id), target.local.getAllSessions().first().map { it.id })
+        } finally {
+            target.close()
+            source.close()
+        }
+    }
+
+    @Test
     fun chunkCodecPreservesIeee754Values() {
         val sample = sampleSession().laps.first().telemetryPoints.first().copy(
             latitude = -0f, longitude = Float.POSITIVE_INFINITY, accelX = Float.fromBits(0x7fc01234),
@@ -238,12 +331,13 @@ class SessionBackupTest {
         val account: FakeAccount = FakeAccount(),
         val remote: FakeTransport = FakeTransport(account),
         databasePath: String? = null,
+        scoped: Boolean = false,
     ) {
         private val database = getRoomDatabase(
             if (databasePath == null) Room.inMemoryDatabaseBuilder<AppDatabase>()
             else Room.databaseBuilder<AppDatabase>(databasePath)
         )
-        val local = AnalysisRepository(database, account::currentUid)
+        val local = AnalysisRepository(database, account.uidChanges.takeIf { scoped }, account::currentUid)
         private var worker: SessionBackupRepository? = null
 
         fun start() = SessionBackupRepository(local, account, remote, retryIntervalMs = 100).also { worker = it }
@@ -267,12 +361,25 @@ class SessionBackupTest {
     private class FakeTransport(private val account: FakeAccount) : BackupTransport {
         val nodes = ConcurrentHashMap<String, String>()
         val writes = AtomicInteger()
+        val scans = MutableStateFlow(0)
+        @Volatile var beforeScan: suspend () -> Unit = {}
         @Volatile var online = true
         @Volatile var failPathSuffix: String? = null
         @Volatile var loseMarkerAck = false
         @Volatile var beforeWrite: suspend () -> Unit = {}
 
         override suspend fun awaitConnection() = online
+
+        override suspend fun readSessions(prefix: String): Map<String, BackupSnapshot> {
+            authorize(prefix)
+            beforeScan()
+            authorize(prefix)
+            val snapshot = nodes.filterKeys { it.startsWith(prefix) }
+            scans.update { it + 1 }
+            return snapshot.keys.map { it.removePrefix(prefix).substringBefore('/') }.distinct().associateWith { key ->
+                BackupSnapshot { relativePath -> snapshot["$prefix$key/$relativePath"] }
+            }
+        }
 
         override suspend fun read(path: String): String? {
             authorize(path)

@@ -14,6 +14,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,8 +51,13 @@ internal class FirebaseBackupAccount : BackupAccount {
     override val uidChanges = flow { emitAll(Firebase.auth.authStateChanged.map { it?.uid }) }
 }
 
+internal fun interface BackupSnapshot {
+    fun read(relativePath: String): String?
+}
+
 internal interface BackupTransport {
     suspend fun awaitConnection(): Boolean
+    suspend fun readSessions(prefix: String): Map<String, BackupSnapshot>
     suspend fun read(path: String): String?
     // Returns only after a server acknowledgement.
     suspend fun write(path: String, value: String)
@@ -68,6 +76,15 @@ internal class FirebaseBackupTransport : BackupTransport {
         }
         true
     } ?: false
+
+    override suspend fun readSessions(prefix: String): Map<String, BackupSnapshot> =
+        database().reference(prefix.removeSuffix("/")).get().children.mapNotNull { session ->
+            val key = session.key ?: return@mapNotNull null
+            key to BackupSnapshot { path ->
+                val node = session.child(path)
+                if (node.exists) node.value as String else null
+            }
+        }.toMap()
 
     override suspend fun read(path: String): String? =
         database().reference(path).get().let { snapshot ->
@@ -97,18 +114,64 @@ class SessionBackupRepository internal constructor(
                 .distinctUntilChanged().collectLatest { uid ->
                     _statuses.value = emptyMap()
                     if (uid != null) {
-                        val pending = local.observePendingBackupIds(SessionBackupFormat.prefix(uid)).distinctUntilChanged()
-                        val retryTicks = flow {
-                            while (true) {
-                                emit(Unit)
-                                delay(retryIntervalMs)
+                        coroutineScope {
+                            launch { restoreWhenConnected(uid, retryIntervalMs) }
+                            val pending = local.observePendingBackupIds(SessionBackupFormat.prefix(uid)).distinctUntilChanged()
+                            val retryTicks = flow {
+                                while (true) {
+                                    emit(Unit)
+                                    delay(retryIntervalMs)
+                                }
                             }
-                        }
-                        combine(pending, retryTicks) { ids, _ -> ids }.conflate().collect { ids ->
-                            backUpPending(uid, ids)
+                            combine(pending, retryTicks) { ids, _ -> ids }.conflate().collect { ids ->
+                                backUpPending(uid, ids)
+                            }
                         }
                     }
                 }
+        }
+    }
+
+    private suspend fun restoreWhenConnected(uid: String, retryIntervalMs: Long) {
+        while (true) {
+            try {
+                checkAccount(uid)
+                if (remote.awaitConnection()) {
+                    restoreSessions(uid)
+                    return
+                }
+            } catch (_: TimeoutCancellationException) {
+                // Retry a timed-out download when the account is still active.
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // A failed snapshot leaves Room untouched. Retry after a delay.
+            }
+            delay(retryIntervalMs)
+        }
+    }
+
+    private suspend fun restoreSessions(uid: String) {
+        val prefix = SessionBackupFormat.prefix(uid)
+        val sessions = withTimeout(15_000) {
+            checkAccount(uid)
+            remote.readSessions(prefix)
+        }
+        checkAccount(uid)
+        for ((key, snapshot) in sessions) {
+            checkAccount(uid)
+            try {
+                val marker = snapshot.read("complete") ?: continue
+                val manifest = decodeManifest(marker)
+                check(SessionBackupFormat.path(uid, manifest.sessionId) == prefix + key)
+                if (local.hasSession(manifest.sessionId)) continue
+                val session = reconstruct(manifest, snapshot::read)
+                local.restoreSession(session, uid) { checkAccount(uid) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Skip this malformed or conflicting backup so other sessions can restore.
+            }
         }
     }
 
@@ -191,15 +254,25 @@ class SessionBackupRepository internal constructor(
         val completePath = "$path/complete"
         val marker = read(uid, completePath) ?: return null
         val manifest = readManifest(marker, sessionId)
+        val session = reconstruct(manifest) { relativePath -> read(uid, "$path/$relativePath") }
+        // Verify the cached marker with a server acknowledgement for explicit read-back.
+        write(uid, completePath, marker)
+        checkAccount(uid)
+        return session
+    }
+
+    private suspend fun reconstruct(manifest: BackupManifest, readNode: suspend (String) -> String?): Session {
         val laps = manifest.laps.mapIndexed { lapIndex, lap ->
             check(lap.sampleCount >= 0) { "Invalid backup sample count" }
             val points = buildList {
                 var remaining = lap.sampleCount
                 var chunkIndex = 0
                 while (remaining > 0) {
-                    val data = checkNotNull(read(uid, "$path/chunks/$lapIndex/$chunkIndex")) {
+                    currentCoroutineContext().ensureActive()
+                    val data = checkNotNull(readNode("chunks/$lapIndex/$chunkIndex")) {
                         "Missing backup telemetry chunk"
                     }
+                    check(data.length <= SessionBackupFormat.MAX_NODE_BYTES) { "Backup chunk too large" }
                     val chunk = SessionBackupFormat.decodeChunk(data)
                     check(chunk.size == minOf(SessionBackupFormat.CHUNK_SIZE, remaining)) {
                         "Invalid backup telemetry chunk size"
@@ -211,18 +284,20 @@ class SessionBackupRepository internal constructor(
             }
             lap.toLap(manifest.sessionId, points)
         }
-        // get() may serve a cached marker. Verify completion with the same idempotent server acknowledgement.
-        write(uid, completePath, marker)
-        checkAccount(uid)
         return manifest.toSession(laps)
     }
 
     private fun readManifest(value: String, sessionId: String): BackupManifest =
-        Json.decodeFromString<BackupManifest>(value).also {
-            check(it.version == SessionBackupFormat.VERSION && it.sessionId == sessionId) {
-                "Unsupported or mismatched session backup"
-            }
+        decodeManifest(value).also {
+            check(it.sessionId == sessionId) { "Mismatched session backup" }
         }
+
+    private fun decodeManifest(value: String): BackupManifest {
+        check(value.length <= SessionBackupFormat.MAX_NODE_BYTES) { "Backup manifest too large" }
+        return Json.decodeFromString<BackupManifest>(value).also {
+            check(it.version == SessionBackupFormat.VERSION) { "Unsupported session backup" }
+        }
+    }
 
     private fun checkAccount(uid: String) {
         if (account.currentUid() != uid) throw CancellationException("Backup account changed")

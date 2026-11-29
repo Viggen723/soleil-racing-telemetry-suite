@@ -33,7 +33,7 @@ val sharedModule = module {
     single<BackupAccount> { FirebaseBackupAccount() }
     single {
         val account = get<BackupAccount>()
-        AnalysisRepository(get()) {
+        AnalysisRepository(get(), account.uidChanges) {
             runCatching { account.currentUid() }.getOrNull()
         }
     }

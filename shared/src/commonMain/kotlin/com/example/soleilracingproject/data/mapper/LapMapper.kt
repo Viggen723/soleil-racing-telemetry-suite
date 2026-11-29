@@ -25,7 +25,7 @@ fun LapEntity.toDomain(telemetryPoints: List<TelemetryPoint> = emptyList()): Lap
 // This mapper allows for the separate data points to be removed from lap for further analysis
 fun LapWithTelemetry.toDomain() : Lap {
     return lap.toDomain(
-        telemetryPoints = telemetryPoints.map { it.toDomain() } // This line is sick
+        telemetryPoints = telemetryPoints.sortedBy { it.id }.map { it.toDomain() }
     )
 }
 

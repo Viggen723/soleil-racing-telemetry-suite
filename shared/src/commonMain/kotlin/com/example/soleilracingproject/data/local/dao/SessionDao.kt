@@ -22,6 +22,9 @@ interface SessionDao {
     @Query("UPDATE sessions SET title = :title, vehicleId = :vehicleId WHERE id = :id")
     suspend fun updateSessionDetails(id: String, title: String, vehicleId: String)
 
+    @Query("SELECT EXISTS(SELECT 1 FROM sessions WHERE id = :id)")
+    suspend fun hasSession(id: String): Boolean
+
     @Query("SELECT * FROM sessions WHERE id = :id")
     suspend fun getSessionEntity(id: String): SessionEntity?
 
@@ -49,8 +52,12 @@ interface SessionDao {
 
     // To get all the session that come as a list decreasing by order that they were recorded
     @Transaction
-    @Query("SELECT * FROM sessions ORDER BY dateEpoch DESC")
-    fun getAllSessionsWithLaps(): Flow<List<SessionWithLaps>>
+    @Query("""
+        SELECT * FROM sessions
+        WHERE :prefix IS NULL OR substr(remoteStorageUrl, 1, length(:prefix)) = :prefix
+        ORDER BY dateEpoch DESC
+    """)
+    fun getAllSessionsWithLaps(prefix: String? = null): Flow<List<SessionWithLaps>>
 
     @Query("SELECT * FROM sessions WHERE id = :sessionId")
     fun getSession(sessionId: String): Flow<SessionEntity>
