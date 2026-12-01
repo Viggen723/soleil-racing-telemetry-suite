@@ -309,11 +309,12 @@ object LapLogic {
         }
         if (validPoints.size < 10) return null
 
-        val refIndex = validPoints.indexOfFirst { it.speed > 10f }
-            .takeIf { it in 0..validPoints.size - 10 } ?: (validPoints.size / 10)
+        // Find the top speed point in the session (guaranteed on main/back straight, far from pit lane/paddock)
+        val topSpeedIndex = validPoints.indices.maxByOrNull { validPoints[it].speed } ?: (validPoints.size / 2)
+        val refIndex = topSpeedIndex.coerceAtMost(validPoints.size - 6)
 
         val refPoint = validPoints[refIndex]
-        val nextPoint = validPoints[(refIndex + 5).coerceAtMost(validPoints.size - 1)]
+        val nextPoint = validPoints[refIndex + 5]
 
         val refLat = refPoint.latitude.toDouble()
         val refLon = normalizeLon(refPoint.longitude.toDouble(), refLat)

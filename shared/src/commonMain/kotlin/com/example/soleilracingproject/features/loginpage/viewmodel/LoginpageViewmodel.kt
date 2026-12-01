@@ -40,7 +40,7 @@ class LoginpageViewmodel(
 
     fun login(email: String, pass: String) {
         if (email.isBlank() || pass.isBlank()) {
-            _error.value = "Email and Password cannot be empty."
+            _error.value = "Incorrect credentials."
             return
         }
         _isLoading.value = true
@@ -48,8 +48,10 @@ class LoginpageViewmodel(
         viewModelScope.launch {
             try {
                 repository.login(email, pass)
-            } catch (e: Exception) {
-                _error.value = e.message ?: "Login failed."
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _error.value = "Incorrect credentials."
             } finally {
                 _isLoading.value = false
             }

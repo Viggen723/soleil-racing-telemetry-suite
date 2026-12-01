@@ -16,11 +16,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -28,19 +26,17 @@ import com.example.soleilracingproject.model.telemetry.TelemetryPoint
 import com.example.soleilracingproject.util.tools.ConversionTools.formatOneDecimal
 import kotlin.math.min
 
+private val SoleilRed = Color(0xFFD71344)
 private val GaugeOrange = Color(0xFFFF8F00)
-private val GaugeRed = Color(0xFFD50000)
 
 @Composable
 fun SpeedometerWidget(telemetry: TelemetryPoint?, maxSpeed: Float = 180f, speedUnit: SpeedUnit = SpeedUnit.MPH) {
-    // No data yet (logger not connected) means we show 0
     val speed = telemetry?.speed ?: 0f
 
-    // How full the arc is: 0 = empty, 1 = full.
-    // animateFloatAsState makes the arc glide to the new value instead of jumping.
     val fraction by animateFloatAsState(
         targetValue = (speed / maxSpeed).coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 150)
+        animationSpec = tween(durationMillis = 150),
+        label = "SpeedometerFraction"
     )
 
     val trackColor = MaterialTheme.colorScheme.outlineVariant
@@ -49,20 +45,20 @@ fun SpeedometerWidget(telemetry: TelemetryPoint?, maxSpeed: Float = 180f, speedU
         modifier = Modifier.fillMaxSize().padding(8.dp),
         contentAlignment = Alignment.Center
     ) {
-
         val numberSize = (min(maxWidth.value, maxHeight.value) * 0.22f).sp
 
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val strokeWidth = size.minDimension * 0.08f           // how thick the arc is
-            val diameter = size.minDimension - strokeWidth        // the circle the arc sits on
+            val strokeWidth = size.minDimension * 0.08f
+            val diameter = size.minDimension - strokeWidth
             val topLeft = Offset((size.width - diameter) / 2, (size.height - diameter) / 2)
             val arcSize = Size(diameter, diameter)
             val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
 
+            // Soleil Crest Arch (210° to 330° = 120° top arc, like a 6th of a circle)
             drawArc(
                 color = trackColor,
-                startAngle = 135f,
-                sweepAngle = 270f,
+                startAngle = 210f,
+                sweepAngle = 120f,
                 useCenter = false,
                 topLeft = topLeft,
                 size = arcSize,
@@ -70,22 +66,16 @@ fun SpeedometerWidget(telemetry: TelemetryPoint?, maxSpeed: Float = 180f, speedU
             )
 
             if (fraction > 0f) {
-                rotate(degrees = 135f, pivot = center) {
-                    drawArc(
-                        brush = Brush.sweepGradient(
-                            0f to GaugeOrange,
-                            0.75f to GaugeRed,
-                            1f to GaugeRed,
-                            center = center
-                        ),
-                        startAngle = 0f,
-                        sweepAngle = 270f * fraction,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = stroke
-                    )
-                }
+                val activeColor = if (fraction > 0.75f) SoleilRed else GaugeOrange
+                drawArc(
+                    color = activeColor,
+                    startAngle = 210f,
+                    sweepAngle = 120f * fraction,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = stroke
+                )
             }
         }
 

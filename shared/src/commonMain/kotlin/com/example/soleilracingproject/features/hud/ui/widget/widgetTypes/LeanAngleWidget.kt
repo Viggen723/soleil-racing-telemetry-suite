@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.soleilracingproject.model.telemetry.TelemetryPoint
+import com.example.soleilracingproject.util.tools.ConversionTools
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -42,15 +43,18 @@ fun calculateLeanAngleDegrees(point: TelemetryPoint?): Float {
     val qk = point.qk
 
     if (qi != 0f || qj != 0f || qk != 0f) {
-        val sinrCosp = 2f * (qw * qi + qj * qk)
-        val cosrCosp = 1f - 2f * (qi * qi + qj * qk)
-        val rollRad = atan2(sinrCosp, cosrCosp)
-        return (rollRad * 180f / PI.toFloat()).coerceIn(-MAX_LEAN_DEGREES, MAX_LEAN_DEGREES)
+        val euler = ConversionTools.quaternionToEuler(
+            x = qi.toDouble(),
+            y = qj.toDouble(),
+            z = qk.toDouble(),
+            w = qw.toDouble()
+        )
+        return euler.roll.toFloat()
     }
 
     // Fallback: estimate lean angle from lateral acceleration (accelY in Gs)
     val rollRad = atan2(point.accelY, 1f)
-    return (rollRad * 180f / PI.toFloat()).coerceIn(-MAX_LEAN_DEGREES, MAX_LEAN_DEGREES)
+    return (rollRad * 180f / PI.toFloat())
 }
 
 @Composable
@@ -67,6 +71,9 @@ fun LeanAngleWidget(telemetry: TelemetryPoint?) {
     val trackColor = MaterialTheme.colorScheme.outlineVariant
     val absAngle = abs(leanAngle)
     val roundedAngle = absAngle.roundToInt()
+
+    val displayText = if (absAngle >= 60f) "60°+" else "$roundedAngle°"
+    val clampedLeanAngle = leanAngle.coerceIn(-MAX_LEAN_DEGREES, MAX_LEAN_DEGREES)
 
     val directionLabel = when {
         rawAngle < -2f -> "LEFT"
@@ -87,18 +94,18 @@ fun LeanAngleWidget(telemetry: TelemetryPoint?) {
             val arcSize = Size(diameter, diameter)
             val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
 
-            // Outer horseshoe track (135° to 405° = 270° total arc)
+            // Soleil Crest Arch track (210° to 330° = 120° top arch, like a 6th of a circle)
             drawArc(
                 color = trackColor,
-                startAngle = 135f,
-                sweepAngle = 270f,
+                startAngle = 210f,
+                sweepAngle = 120f,
                 useCenter = false,
                 topLeft = topLeft,
                 size = arcSize,
                 style = stroke
             )
 
-            // Top middle line (0° mark)
+            // Top middle line (0° mark at 270°)
             val centerAngleRad = (270f * PI / 180.0).toFloat()
             val radius = diameter / 2f
             val centerPt = center
@@ -118,9 +125,9 @@ fun LeanAngleWidget(telemetry: TelemetryPoint?) {
             )
 
             // Active Lean Arc extending out from 0° (top middle, 270°)
-            // Sweep range is 135° on each side (from 270° down to 135° left, or 270° up to 405° right)
-            val maxSweepPerSide = 135f
-            val activeSweep = (leanAngle / MAX_LEAN_DEGREES) * maxSweepPerSide
+            // Sweep range is 60° on each side (270° down to 210° left, or 270° up to 330° right)
+            val maxSweepPerSide = 60f
+            val activeSweep = (clampedLeanAngle / MAX_LEAN_DEGREES) * maxSweepPerSide
 
             if (abs(activeSweep) > 0.5f) {
                 val activeColor = when {
@@ -149,7 +156,7 @@ fun LeanAngleWidget(telemetry: TelemetryPoint?) {
                 color = MaterialTheme.colorScheme.outline
             )
             Text(
-                text = "$roundedAngle°",
+                text = displayText,
                 style = MaterialTheme.typography.displayLarge.copy(
                     fontSize = numberSize,
                     lineHeight = numberSize * 1.1f,
