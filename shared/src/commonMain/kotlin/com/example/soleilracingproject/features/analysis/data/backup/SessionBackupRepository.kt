@@ -322,6 +322,20 @@ class SessionBackupRepository internal constructor(
         return session
     }
 
+    suspend fun deleteBackedUpSession(sessionId: String) {
+        val uid = account.currentUid() ?: return
+        val key = sessionId.encodeToByteArray().toHexString()
+        val path = SessionBackupFormat.path(uid, sessionId)
+        val manifestPath = "users/$uid/manifests/$key"
+        try {
+            remote.write(path, "")
+            remote.write(manifestPath, "")
+            println("SessionBackupRepository: Deleted cloud backup for $sessionId")
+        } catch (e: Exception) {
+            println("SessionBackupRepository: Failed deleting cloud backup for $sessionId: ${e.message}")
+        }
+    }
+
     private suspend fun reconstruct(manifest: BackupManifest, readNode: suspend (String) -> String?): Session {
         val laps = manifest.laps.mapIndexed { lapIndex, lap ->
             val points = buildList {

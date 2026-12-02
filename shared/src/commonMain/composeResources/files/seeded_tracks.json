@@ -5019,9 +5019,9 @@
     "id": "lime_rock_park",
     "trackName": "Lime Rock Park",
     "startFinishGate": {
-      "lat1": 41.928483,
+      "lat1": 41.928000,
       "lon1": -73.381,
-      "lat2": 41.928683,
+      "lat2": 41.929200,
       "lon2": -73.381,
       "targetBearingDegrees": null
     }

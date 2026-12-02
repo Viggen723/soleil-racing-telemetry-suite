@@ -100,6 +100,7 @@ class RecordingSessionOwner(
     private var previousPoint: TelemetryPoint? = null
     private var lapStartTimeMs: Long? = null
     private var detectedGate: GpsGate? = null
+    private var isSearchingForGate = false
 
     private val _lapDeltas = MutableStateFlow(LapDeltas())
     val lapDeltas: StateFlow<LapDeltas> = _lapDeltas.asStateFlow()
@@ -110,10 +111,20 @@ class RecordingSessionOwner(
     private fun processTelemetryPoint(point: TelemetryPoint) {
         allRecordedSessionPoints.add(point)
 
+        if (detectedGate == null && !isSearchingForGate && (point.latitude != 0f || point.longitude != 0f)) {
+            isSearchingForGate = true
+            scope.launch(Dispatchers.IO) {
+                try {
+                    detectedGate = trackRepository?.findMatchingTrack(listOf(point))?.startFinishGate
+                } catch (_: Exception) {}
+                isSearchingForGate = false
+            }
+        }
+
         when (_recordingState.value) {
             RecordingState.IDLE -> Unit
             RecordingState.ARMED -> {
-                if (hasCrossedGpsGate(point)) {
+                if (LapLogic.hasCrossedGpsGate(previousPoint, point, finishGate ?: detectedGate)) {
                     activeLapBuffer.clear()
                     lapStartTimeMs = point.time.toLong()
                     _recordingState.value = RecordingState.RECORDING_LAP
@@ -121,7 +132,7 @@ class RecordingSessionOwner(
             }
             RecordingState.RECORDING_LAP -> {
                 activeLapBuffer.add(point)
-                if (hasCrossedGpsGate(point)) {
+                if (LapLogic.hasCrossedGpsGate(previousPoint, point, finishGate ?: detectedGate)) {
                     finalizeCurrentLap(point.time.toLong())
                     lapStartTimeMs = point.time.toLong()
                 }
@@ -257,13 +268,14 @@ class RecordingSessionOwner(
         }
 
         val matchedTrack = trackRepository?.findMatchingTrack(sessionPoints)
-        val autoGate = LapLogic.autoGenerateGate(sessionPoints)
+        val autoGate = if (matchedTrack == null) LapLogic.autoGenerateGate(sessionPoints) else null
         val gateToUse = matchedTrack?.startFinishGate ?: autoGate ?: snapshot.fallbackGate
 
         var laps = LapLogic.splitSessionIntoLaps(
             sessionId = snapshot.sessionId,
             points = sessionPoints,
             finishGate = gateToUse,
+            discardOutInLaps = true,
         )
 
         if (laps.size <= 1 && autoGate != null && sessionPoints.size > 200) {
@@ -287,18 +299,6 @@ class RecordingSessionOwner(
             laps = laps,
         )
         hudRepository.saveSession(session, snapshot.backupOwnerUid)
-    }
-
-    private fun hasCrossedGpsGate(point: TelemetryPoint): Boolean {
-        val gateToUse = finishGate ?: detectedGate ?: run {
-            if (point.latitude != 0f || point.longitude != 0f) {
-                // To avoid doing DB ops on every frame during live UDP polling, we only generate auto-gates after stop.
-                // We'll rely on the default stopRecording loop to parse out sectors later if no preset gate is loaded.
-                detectedGate = null
-            }
-            detectedGate
-        }
-        return LapLogic.hasCrossedGpsGate(previousPoint, point, gateToUse)
     }
 
     private fun finalizeCurrentLap(crossingTimeMs: Long) {

@@ -26,6 +26,12 @@ class TrackRepository(private val trackDao: TrackDao) {
         }
     }
 
+    fun getCustomTracks(): Flow<List<TrackLayout>> {
+        return trackDao.getCustomTracks().map { list ->
+            list.map { it.toDomain() }
+        }
+    }
+
     suspend fun saveTrack(track: TrackLayout, isCustom: Boolean = true) {
         trackDao.insertTrack(track.toEntity(isCustom))
     }
@@ -37,6 +43,8 @@ class TrackRepository(private val trackDao: TrackDao) {
     suspend fun findMatchingTrack(points: List<TelemetryPoint>): TrackLayout? {
         val validPoints = points.filter { (it.latitude != 0f) || (it.longitude != 0f) }
         if (validPoints.isEmpty()) return null
+
+        seedInitialTracksIfNeeded()
 
         val allTracks = trackDao.getAllTracks().firstOrNull() ?: return null
 
@@ -50,7 +58,7 @@ class TrackRepository(private val trackDao: TrackDao) {
 
                 val dLat = kotlin.math.abs(ptLat - trackLat)
                 val dLon = kotlin.math.abs(ptLon - trackLon)
-                (dLat < 0.03) && (dLon < 0.03) // Within ~3km of start/finish line
+                (dLat < 0.05) && (dLon < 0.05) // Within ~5km of start/finish line
             }
         }?.toDomain()
     }
@@ -61,20 +69,16 @@ class TrackRepository(private val trackDao: TrackDao) {
      */
     @OptIn(ExperimentalResourceApi::class)
     suspend fun seedInitialTracksIfNeeded() {
-        val existingTracks = trackDao.getAllTracks().firstOrNull() ?: emptyList()
-        if (existingTracks.isNotEmpty()) {
-            return // Database already seeded
-        }
-
         try {
             val jsonBytes = Res.readBytes("files/seeded_tracks.json")
             val jsonString = jsonBytes.decodeToString()
             val trackDtos = jsonConfig.decodeFromString<List<TrackLayoutDto>>(jsonString)
-            
-            val initialTracks = trackDtos.map { it.toDomain().toEntity(isCustom = false) }
-            // Insert in batch
-            trackDao.insertTracks(initialTracks)
-            
+            val existingCount = trackDao.getAllTracks().firstOrNull()?.size ?: 0
+
+            if (existingCount < trackDtos.size) {
+                val initialTracks = trackDtos.map { it.toDomain().toEntity(isCustom = false) }
+                trackDao.insertTracks(initialTracks)
+            }
         } catch (e: Exception) {
             e.printStackTrace()
         }

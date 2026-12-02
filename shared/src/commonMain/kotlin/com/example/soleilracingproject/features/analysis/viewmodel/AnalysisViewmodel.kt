@@ -27,7 +27,7 @@ class AnalysisViewModel(
     private val garageRepository: GarageRepository? = null,
     settingsRepository: SettingsRepository? = null,
     private val trackRepository: com.example.soleilracingproject.features.analysis.data.TrackRepository? = null,
-    backupRepository: SessionBackupRepository? = null,
+    private val backupRepository: SessionBackupRepository? = null,
 ) : ViewModel() {
     val backupStatuses = backupRepository?.statuses ?: MutableStateFlow(emptyMap())
 
@@ -61,25 +61,15 @@ class AnalysisViewModel(
 
             val matchedTrack = trackRepository?.findMatchingTrack(parsedPoints)
             val presetGate = matchedTrack?.startFinishGate
-            val autoGate = LapLogic.autoGenerateGate(parsedPoints)
+            val autoGate = if (presetGate == null) LapLogic.autoGenerateGate(parsedPoints) else null
             val gateToUse = presetGate ?: autoGate
 
-            var laps = LapLogic.splitSessionIntoLaps(
+            val laps = LapLogic.splitSessionIntoLaps(
                 sessionId = uniqueSessionId,
                 points = parsedPoints,
                 finishGate = gateToUse,
+                discardOutInLaps = true,
             )
-
-            if (laps.size <= 1 && autoGate != null && parsedPoints.size > 200) {
-                val autoLaps = LapLogic.splitSessionIntoLaps(
-                    sessionId = uniqueSessionId,
-                    points = parsedPoints,
-                    finishGate = autoGate,
-                )
-                if (autoLaps.size > 1) {
-                    laps = autoLaps
-                }
-            }
 
             val activeCar = garageRepository?.getActiveCar()
             val defaultVehicleName = activeCar?.let { car ->
@@ -119,8 +109,9 @@ class AnalysisViewModel(
     }
 
     fun deleteSession(session: Session) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository?.deleteSession(session)
+            backupRepository?.deleteBackedUpSession(session.id)
         }
     }
 

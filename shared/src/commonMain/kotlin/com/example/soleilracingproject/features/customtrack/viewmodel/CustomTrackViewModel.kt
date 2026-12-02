@@ -38,7 +38,7 @@ class CustomTrackViewModel(
     private val _point2 = MutableStateFlow<TelemetryPoint?>(null)
     val point2 = _point2.asStateFlow()
 
-    val customTracks = trackRepository.getAllTracks().stateIn(
+    val customTracks = trackRepository.getCustomTracks().stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
     )
 

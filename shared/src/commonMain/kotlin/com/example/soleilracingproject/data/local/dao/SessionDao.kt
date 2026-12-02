@@ -19,7 +19,7 @@ interface SessionDao {
     @Update
     suspend fun updateSession(session: SessionEntity)
 
-    @Query("UPDATE sessions SET title = :title, vehicleId = :vehicleId WHERE id = :id")
+    @Query("UPDATE sessions SET title = :title, vehicleId = :vehicleId, isSynced = 0 WHERE id = :id")
     suspend fun updateSessionDetails(id: String, title: String, vehicleId: String)
 
     @Query("SELECT EXISTS(SELECT 1 FROM sessions WHERE id = :id)")

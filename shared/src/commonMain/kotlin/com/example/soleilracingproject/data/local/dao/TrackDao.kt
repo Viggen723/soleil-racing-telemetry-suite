@@ -18,6 +18,9 @@ interface TrackDao {
     @Query("SELECT * FROM tracks ORDER BY name ASC")
     fun getAllTracks(): Flow<List<TrackEntity>>
 
+    @Query("SELECT * FROM tracks WHERE isCustom = 1 ORDER BY name ASC")
+    fun getCustomTracks(): Flow<List<TrackEntity>>
+
     @Query("SELECT * FROM tracks WHERE id = :id")
     suspend fun getTrackById(id: String): TrackEntity?
 
